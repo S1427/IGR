@@ -1,6 +1,7 @@
 # Fonction en ligne (Vercel) : reçoit le lien d'un reel Instagram et
 # renvoie le nom, l'adresse et le lien Google Maps de l'établissement.
-# Appelée par la page : /api/rechercher?lien=...
+# Ce fichier sert aussi la page web : sans paramètre « lien », il renvoie
+# la page ; avec « ?lien=... », il renvoie le résultat de la recherche.
 #
 # La clé ProfileQuery n'est pas écrite ici : elle est enregistrée dans
 # Vercel (Settings → Environment Variables → PROFILEQUERY_API_KEY),
@@ -147,13 +148,112 @@ def traiter_reel(lien):
     }
 
 
-#6 Réponse à la page web
+#6 Page web
+
+PAGE = """<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Retrouver un établissement</title>
+<style>
+  body { font-family: Segoe UI, Arial, sans-serif; background: #f4f5f7; margin: 0;
+         min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  .carte { background: white; padding: 40px; border-radius: 12px; width: 600px;
+           box-shadow: 0 4px 20px rgba(0,0,0,.08); text-align: center; }
+  h1 { font-size: 22px; margin: 0 0 24px; color: #222; }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; padding: 12px 14px; font-size: 15px; border: 1px solid #ccc; border-radius: 8px; }
+  button { padding: 12px 20px; font-size: 15px; border: 0; border-radius: 8px;
+           background: #1a73e8; color: white; cursor: pointer; }
+  button:disabled { background: #9bbdf0; cursor: wait; }
+  .fond { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.4);
+          align-items: center; justify-content: center; }
+  .fenetre { background: white; padding: 28px; border-radius: 12px; width: 420px; text-align: center; }
+  .fenetre h2 { margin: 0 0 8px; font-size: 20px; }
+  .fenetre p { color: #555; margin: 6px 0; }
+  .fenetre a.maps { display: inline-block; margin: 16px 0 8px; padding: 10px 18px;
+                    background: #34a853; color: white; border-radius: 8px; text-decoration: none; }
+  .fermer { background: #eee; color: #333; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="carte">
+    <h1>Retrouver l'établissement d'un reel Instagram</h1>
+    <form id="formulaire">
+      <input id="lien" placeholder="Collez le lien du reel ici" required>
+      <button id="bouton">Rechercher</button>
+    </form>
+  </div>
+
+  <div class="fond" id="fond">
+    <div class="fenetre">
+      <h2 id="nom"></h2>
+      <p id="adresse"></p>
+      <a class="maps" id="maps" target="_blank">Ouvrir dans Google Maps</a>
+      <p id="message"></p>
+      <button class="fermer" onclick="fermer()">Fermer</button>
+    </div>
+  </div>
+
+<script>
+  const formulaire = document.getElementById("formulaire");
+  const bouton = document.getElementById("bouton");
+
+  formulaire.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    bouton.disabled = true;
+    bouton.textContent = "Recherche…";
+    try {
+      const lien = document.getElementById("lien").value;
+      const reponse = await fetch("/api?lien=" + encodeURIComponent(lien));
+      afficher(await reponse.json());
+    } catch (erreur) {
+      afficher({ message: "Le service ne répond pas, réessayez dans un instant." });
+    }
+    bouton.disabled = false;
+    bouton.textContent = "Rechercher";
+  });
+
+  function afficher(r) {
+    document.getElementById("nom").textContent = r.nom || "Pas de résultat";
+    document.getElementById("adresse").textContent = r.adresse || "";
+    document.getElementById("message").textContent = r.message || "";
+    const maps = document.getElementById("maps");
+    if (r.google_maps && r.google_maps.startsWith("https://www.google.com/maps/")) {
+      maps.href = r.google_maps;
+      maps.style.display = "inline-block";
+    } else {
+      maps.style.display = "none";
+    }
+    document.getElementById("fond").style.display = "flex";
+  }
+
+  function fermer() {
+    document.getElementById("fond").style.display = "none";
+    document.getElementById("lien").value = "";
+    document.getElementById("lien").focus();
+  }
+</script>
+</body>
+</html>"""
+
+
+#7 Réponse au navigateur
 
 class handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        lien = parse_qs(urlparse(self.path).query).get("lien", [""])[0]
-        donnees = json.dumps(traiter_reel(lien)).encode("utf-8")
+        parametres = parse_qs(urlparse(self.path).query)
+        if "lien" in parametres:
+            # Recherche lancée depuis la page
+            contenu = json.dumps(traiter_reel(parametres["lien"][0]))
+            type_contenu = "application/json"
+        else:
+            # Ouverture du site : on renvoie la page
+            contenu = PAGE
+            type_contenu = "text/html"
+
+        donnees = contenu.encode("utf-8")
         self.send_response(200)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", type_contenu + "; charset=utf-8")
         self.end_headers()
         self.wfile.write(donnees)
